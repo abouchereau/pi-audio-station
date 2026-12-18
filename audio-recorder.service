@@ -1,0 +1,23 @@
+[Unit]
+Description=Enregistreur audio USB Raspberry Pi
+After=local-fs.target sound.target
+Wants=sound.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/audio-recorder
+Environment=NODE_ENV=production
+Environment="AUDIO_DEVICE_NAME=USB PnP Audio Device"
+Environment=RECORD_DIR=/home/pi/recordings
+# Laisser vide pour accepter tout clavier possédant les touches attendues.
+Environment=KEYBOARD_NAME=
+SupplementaryGroups=audio input
+ExecStart=/usr/bin/node /home/pi/audio-recorder/recorder.js
+Restart=always
+RestartSec=3
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

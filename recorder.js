@@ -1,0 +1,457 @@
+
+import os from "node:os";
+import fs from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import path from "node:path";
+import { spawn, execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
+
+const execFileAsync = promisify(execFile);
+const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
+
+const CONFIG = {
+    audioDeviceName: process.env.AUDIO_DEVICE_NAME || "USB PnP Audio Device",
+    keyboardName: process.env.KEYBOARD_NAME || "",
+    homeRecordDir: process.env.RECORD_DIR || path.join(os.homedir(), "recordings"),
+    sampleRate: Number(process.env.SAMPLE_RATE || 48000),
+    channels: Number(process.env.CHANNELS || 2),
+    python: process.env.PYTHON || "python3",
+};
+
+class AudioRecorder {
+    constructor() {
+        this.audioDevice = null;
+        this.recordProcess = null;
+        this.isStarting = false;
+        this.isStopping = false;
+        this.shuttingDown = false;
+        this.keyboardProcess = null;
+        this.keyboardRestartTimer = null;
+    }
+
+    log(...args) {
+        console.log(new Date().toLocaleString("fr-FR"), "-", ...args);
+    }
+
+    async checkAudioCard() {
+        const { stdout } = await execFileAsync("arecord", ["-l"]);
+
+        for (const line of stdout.split(/\r?\n/)) {
+            if (!line.includes(CONFIG.audioDeviceName)) continue;
+
+            const card = line.match(/\bcard\s+(\d+)\s*:/i);
+            const device = line.match(/\bdevice\s+(\d+)\s*:/i);
+
+            if (card && device) {
+                this.audioDevice = {
+                    card: card[1],
+                    device: device[1]
+                };
+                return this.audioDevice;
+            }
+        }
+
+        this.audioDevice = null;
+        throw new Error(
+            `Périphérique audio introuvable : ${CONFIG.audioDeviceName}`
+        );
+    }
+
+    async getUsbMountPoint() {
+        const { stdout } = await execFileAsync("lsblk", [
+            "--json",
+            "--paths",
+            "--output",
+            "NAME,TRAN,TYPE,MOUNTPOINTS"
+        ]);
+
+        const parsed = JSON.parse(stdout);
+        const candidates = [];
+
+        const visit = (devices, parentIsUsb = false) => {
+            for (const device of devices || []) {
+                const isUsb =
+                    parentIsUsb ||
+                    String(device.tran || "").toLowerCase() === "usb";
+
+                if (isUsb) {
+                    const points = Array.isArray(device.mountpoints)
+                        ? device.mountpoints
+                        : (device.mountpoints ? [device.mountpoints] : []);
+
+                    for (const point of points) {
+                        if (point && !candidates.includes(point)) {
+                            candidates.push(point);
+                        }
+                    }
+                }
+
+                if (device.children) {
+                    visit(device.children, isUsb);
+                }
+            }
+        };
+
+        visit(parsed.blockdevices);
+
+        for (const mountPoint of candidates) {
+            try {
+                await fs.access(mountPoint, fsConstants.W_OK);
+                return mountPoint;
+            } catch {
+                // Volume non accessible en écriture.
+            }
+        }
+
+        return null;
+    }
+
+    async getRecordDirectory() {
+        let usbMountPoint = null;
+
+        try {
+            usbMountPoint = await this.getUsbMountPoint();
+        } catch (error) {
+            this.log("Détection USB impossible :", error.message);
+        }
+
+        if (usbMountPoint) {
+            this.log("Clé USB sélectionnée :", usbMountPoint);
+            return usbMountPoint;
+        }
+
+        await fs.mkdir(CONFIG.homeRecordDir, {
+            recursive: true
+        });
+
+        this.log(
+            "Aucune clé USB accessible : utilisation de",
+            CONFIG.homeRecordDir
+        );
+
+        return CONFIG.homeRecordDir;
+    }
+
+    async createFilePath(directory) {
+        const now = new Date();
+        const pad = (n, width = 2) =>
+            String(n).padStart(width, "0");
+
+        const stamp =
+            `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_` +
+            `${pad(now.getHours())}-${pad(now.getMinutes())}-${pad(now.getSeconds())}`;
+
+        let filename = `record_${stamp}.wav`;
+        let filepath = path.join(directory, filename);
+        let suffix = 1;
+
+        while (true) {
+            try {
+                await fs.access(filepath);
+                filename = `record_${stamp}_${pad(suffix)}.wav`;
+                filepath = path.join(directory, filename);
+                suffix++;
+            } catch {
+                return filepath;
+            }
+        }
+    }
+
+    async startRecord() {
+        if (this.shuttingDown || this.recordProcess || this.isStarting) {
+            return;
+        }
+
+        this.isStarting = true;
+
+        try {
+            await this.checkAudioCard();
+
+            const directory = await this.getRecordDirectory();
+            const filepath = await this.createFilePath(directory);
+
+            const device =
+                `hw:${this.audioDevice.card},${this.audioDevice.device}`;
+
+            this.log("Démarrage de l'enregistrement.");
+            this.log("Entrée audio :", device);
+            this.log("Fichier :", filepath);
+
+            const child = spawn("arecord", [
+                "-q",
+                "-f", "S16_LE",
+                "-c", String(CONFIG.channels),
+                "-r", String(CONFIG.sampleRate),
+                "-D", device,
+                filepath
+            ], {
+                stdio: ["ignore", "ignore", "pipe"]
+            });
+
+            this.recordProcess = child;
+            child.stderrOutput = "";
+
+            child.stderr.on("data", chunk => {
+                child.stderrOutput += chunk.toString();
+            });
+
+            const closed = new Promise(resolve => {
+                child.once("close", (code, signal) => {
+                    if (this.recordProcess === child) {
+                        this.recordProcess = null;
+                    }
+
+                    if (code === 0 || signal === "SIGINT") {
+                        this.log("Enregistrement terminé :", filepath);
+                    } else {
+                        this.log(
+                            "arecord s'est arrêté avec une erreur.",
+                            child.stderrOutput.trim() ||
+                            `code=${code}, signal=${signal}`
+                        );
+                    }
+
+                    resolve({ code, signal });
+                });
+            });
+
+            child.once("error", error => {
+                this.log("Erreur de lancement de arecord :", error.message);
+            });
+
+            await new Promise((resolve, reject) => {
+                const onSpawn = () => {
+                    cleanup();
+                    resolve();
+                };
+
+                const onError = error => {
+                    cleanup();
+                    reject(error);
+                };
+
+                const cleanup = () => {
+                    child.off("spawn", onSpawn);
+                    child.off("error", onError);
+                };
+
+                child.once("spawn", onSpawn);
+                child.once("error", onError);
+            });
+
+            await new Promise(resolve => setTimeout(resolve, 300));
+
+            if (child.exitCode !== null || child.signalCode !== null) {
+                const result = await closed;
+
+                throw new Error(
+                    child.stderrOutput.trim() ||
+                    `arecord s'est arrêté immédiatement (${JSON.stringify(result)})`
+                );
+            }
+
+            this.log("ENREGISTREMENT EN COURS — touche 0 pour arrêter.");
+
+        } catch (error) {
+            this.log("Impossible de démarrer :", error.message);
+
+            if (this.recordProcess && this.recordProcess.exitCode !== null) {
+                this.recordProcess = null;
+            }
+
+        } finally {
+            this.isStarting = false;
+        }
+    }
+
+    async stopRecord() {
+        const child = this.recordProcess;
+
+        if (!child || this.isStopping) return;
+
+        this.isStopping = true;
+
+        this.log("Arrêt demandé : finalisation du fichier WAV...");
+
+        try {
+            const closed = new Promise(resolve => {
+                child.once("close", resolve);
+            });
+
+            child.kill("SIGINT");
+
+            const timeout = new Promise(resolve => {
+                const timer = setTimeout(
+                    () => resolve("timeout"),
+                    5000
+                );
+                timer.unref();
+            });
+
+            const result = await Promise.race([closed, timeout]);
+
+            if (
+                result === "timeout" &&
+                child.exitCode === null &&
+                child.signalCode === null
+            ) {
+                this.log("arecord ne répond pas à SIGINT, envoi de SIGTERM.");
+
+                child.kill("SIGTERM");
+                await closed;
+            }
+
+        } finally {
+            this.isStopping = false;
+        }
+    }
+
+    async handleKey(keyCode) {
+        // Touche 1 : démarrer
+        if (keyCode === "KEY_KP1" || keyCode === "KEY_END") {
+            if (this.recordProcess || this.isStarting) {
+                this.log("Touche 1 ignorée : enregistrement déjà en cours.");
+            } else {
+                await this.startRecord();
+            }
+        }
+
+        // Touche 0 : arrêter
+        else if (keyCode === "KEY_KP0" || keyCode === "KEY_INSERT") {
+            if (!this.recordProcess) {
+                this.log("Touche 0 ignorée : aucun enregistrement en cours.");
+            } else {
+                await this.stopRecord();
+            }
+        }
+    }
+
+    startKeyboardListener() {
+        if (this.shuttingDown) return;
+
+        const helper = path.join(APP_DIR, "keyboard.py");
+
+        this.log("Démarrage de l'écoute du pavé numérique...");
+
+        const child = spawn(
+            CONFIG.python,
+            [helper, CONFIG.keyboardName],
+            {
+                stdio: ["ignore", "pipe", "pipe"]
+            }
+        );
+
+        this.keyboardProcess = child;
+
+        let buffer = "";
+
+        child.stdout.setEncoding("utf8");
+
+        child.stdout.on("data", chunk => {
+            buffer += chunk;
+
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop() || "";
+
+            for (const line of lines) {
+                if (!line.trim()) continue;
+
+                try {
+                    const event = JSON.parse(line);
+
+                    if (event.type === "key") {
+                        this.handleKey(event.code).catch(error =>
+                            this.log("Erreur traitement clavier :", error.message)
+                        );
+                    } else if (event.type === "status") {
+                        this.log(event.message);
+                    }
+
+                } catch {
+                    this.log("Message clavier illisible :", line);
+                }
+            }
+        });
+
+        child.stderr.setEncoding("utf8");
+
+        child.stderr.on("data", data => {
+            this.log("Clavier :", data.trim());
+        });
+
+        child.once("error", error => {
+            this.log(
+                "Impossible de lancer le lecteur clavier :",
+                error.message
+            );
+        });
+
+        child.once("close", code => {
+            if (this.keyboardProcess === child) {
+                this.keyboardProcess = null;
+            }
+
+            if (this.shuttingDown) return;
+
+            this.log(
+                `Lecteur clavier arrêté (code ${code}). ` +
+                "Nouvelle tentative dans 3 secondes."
+            );
+
+            this.keyboardRestartTimer = setTimeout(
+                () => this.startKeyboardListener(),
+                3000
+            );
+        });
+    }
+
+    async shutdown(signal = "arrêt") {
+        if (this.shuttingDown) return;
+
+        this.shuttingDown = true;
+
+        this.log(`Arrêt du service (${signal}).`);
+
+        if (this.keyboardRestartTimer) {
+            clearTimeout(this.keyboardRestartTimer);
+        }
+
+        if (this.recordProcess) {
+            await this.stopRecord();
+        }
+
+        if (this.keyboardProcess) {
+            this.keyboardProcess.kill("SIGTERM");
+        }
+
+        process.exit(0);
+    }
+}
+
+
+// ----------------------------------------
+// Démarrage de l'application
+// ----------------------------------------
+
+const recorder = new AudioRecorder();
+
+console.log("========================================");
+console.log(" Raspberry Pi - Enregistreur audio USB");
+console.log(" Touche 1 : démarrer | Touche 0 : arrêter");
+console.log("========================================");
+
+recorder.startKeyboardListener();
+
+process.on("SIGTERM", () => recorder.shutdown("SIGTERM"));
+process.on("SIGINT", () => recorder.shutdown("SIGINT"));
+
+process.on("uncaughtException", error => {
+    console.error("Erreur non interceptée :", error);
+    recorder.shutdown("exception");
+});
+
+process.on("unhandledRejection", error => {
+    console.error("Promesse rejetée :", error);
+    recorder.shutdown("rejection");
+});

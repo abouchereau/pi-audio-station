@@ -1,0 +1,10 @@
+{
+  "name": "raspberry-audio-recorder",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Enregistreur audio autonome pour Raspberry Pi",
+  "type": "module",
+  "scripts": {
+    "start": "node recorder.js"
+  }
+}
