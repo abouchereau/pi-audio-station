@@ -9,6 +9,7 @@ User=pi
 WorkingDirectory=/home/pi/audio-recorder
 Environment=NODE_ENV=production
 Environment="AUDIO_DEVICE_NAME=USB PnP Audio Device"
+Environment=CAPTURE_VOLUME=70
 Environment=RECORD_DIR=/home/pi/recordings
 # Laisser vide pour accepter tout clavier possédant les touches attendues.
 Environment=KEYBOARD_NAME=

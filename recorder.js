@@ -16,6 +16,7 @@ const CONFIG = {
     homeRecordDir: process.env.RECORD_DIR || path.join(os.homedir(), "recordings"),
     sampleRate: Number(process.env.SAMPLE_RATE || 48000),
     channels: Number(process.env.CHANNELS || 2),
+    captureVolume: process.env.CAPTURE_VOLUME ?? "70",
     python: process.env.PYTHON || "python3",
 };
 
@@ -56,6 +57,43 @@ class AudioRecorder {
         throw new Error(
             `Périphérique audio introuvable : ${CONFIG.audioDeviceName}`
         );
+    }
+
+    async applyCaptureVolume() {
+        const volume = CONFIG.captureVolume.trim();
+        if (volume === "") return;
+        if (!/^\d{1,3}$/.test(volume) || Number(volume) > 100) {
+            this.log("CAPTURE_VOLUME invalide : utiliser un entier de 0 à 100.");
+            return;
+        }
+
+        try {
+            const options = { env: { ...process.env, LC_ALL: "C" } };
+            const card = this.audioDevice.card;
+            const { stdout } = await execFileAsync(
+                "amixer", ["-c", card, "scontents"], options
+            );
+            const controls = [];
+            for (const block of stdout.split(/(?=^Simple mixer control ')/m)) {
+                const header = block.match(/^Simple mixer control '(.+)',(\d+)/);
+                const capabilities = block.match(/^\s*Capabilities:\s*(.*)$/m);
+                if (header && capabilities && /\bcvolume(?:\b|[-\s])/.test(capabilities[1])) {
+                    controls.push({ name: header[1], index: header[2] });
+                }
+            }
+            const control = controls.find(item => item.name.toLowerCase() === "capture") || controls[0];
+            if (!control) {
+                this.log("Aucun contrôle de volume de capture ALSA disponible.");
+                return;
+            }
+
+            await execFileAsync("amixer", [
+                "-c", card, "sset", `${control.name},${control.index}`, "capture", `${Number(volume)}%`
+            ], options);
+            this.log(`Volume de capture : ${Number(volume)}% (${control.name}).`);
+        } catch (error) {
+            this.log("Réglage du volume de capture impossible :", error.message);
+        }
     }
 
     async getUsbMountPoint() {
@@ -167,6 +205,7 @@ class AudioRecorder {
 
         try {
             await this.checkAudioCard();
+            await this.applyCaptureVolume();
 
             const directory = await this.getRecordDirectory();
             const filepath = await this.createFilePath(directory);

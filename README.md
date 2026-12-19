@@ -65,6 +65,24 @@ python3 --version
 arecord --version
 ```
 
+### Diagnostic automatique
+
+Depuis le dossier de l’application, avec les deux périphériques branchés :
+
+```bash
+./check-prerequisites.sh
+```
+
+Ou lancer `npm run check`. Le diagnostic vérifie les commandes requises, le module
+`evdev`, un pavé USB compatible et une entrée de capture USB visible par ALSA.
+Il utilise les variables `AUDIO_DEVICE_NAME`, `KEYBOARD_NAME` et `PYTHON` comme
+l’application. Exécuter le diagnostic avec le compte qui lancera le service pour
+vérifier que le pavé est accessible à ce compte. Aucun son n’est enregistré.
+Le code de sortie vaut `0` si les vérifications réussissent et `1` en cas d’échec.
+
+Le réglage du volume de capture utilise aussi `amixer`, fourni par le paquet
+`alsa-utils`.
+
 ## 2. Vérifier la carte son
 
 Brancher le périphérique USB audio puis lancer :
@@ -221,7 +239,14 @@ Les paramètres sont définis dans `audio-recorder.service` :
 | `RECORD_DIR` | `/home/pi/recordings` | Dossier de secours si aucune clé USB n'est disponible |
 | `SAMPLE_RATE` | `48000` | Fréquence d'échantillonnage |
 | `CHANNELS` | `2` | Nombre de canaux |
+| `CAPTURE_VOLUME` | `70` | Volume de capture ALSA, de `0` à `100` en pourcentage |
 | `PYTHON` | `python3` | Exécutable Python |
+
+Le volume est appliqué avant chaque enregistrement sur la carte détectée.
+Une valeur vide désactive le réglage automatique. Si `amixer` est absent ou si
+la carte ne propose pas de volume de capture, un message est journalisé et
+l’enregistrement continue avec le niveau courant. Le pourcentage correspond à
+l’échelle de volume brute d’ALSA.
 
 Après modification du service :
 
@@ -267,6 +292,7 @@ Remplacer `1,0` par les numéros de carte et de périphérique affichés par `ar
 audio-recorder/
 ├── recorder.js
 ├── keyboard.py
+├── check-prerequisites.sh
 ├── package.json
 ├── audio-recorder.service
 └── README.md
