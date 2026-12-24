@@ -6,12 +6,17 @@ import { fileURLToPath } from 'node:url';
 const execFileAsync = promisify(execFile);
 const helper = fileURLToPath(new URL('./led-spi-write.py', import.meta.url));
 
-// WS2812 uses GRB, most significant bit first. At 2.4 MHz, encode
+// At 2.4 MHz, encode
 // each bit as 100 (zero) or 110 (one). Zero bytes provide the reset time.
-export function encodeColor(red, green, blue) {
+export function encodeColor(red, green, blue, order = 'GRB') {
+    if (!/^(RGB|RBG|GRB|GBR|BRG|BGR)$/.test(order)) {
+        throw new Error('Ordre invalide : utiliser une permutation de RGB.');
+    }
+    const channels = { R: red, G: green, B: blue };
     const bytes = [];
     let bits = '';
-    for (const value of [green, red, blue]) {
+    for (const channel of order) {
+        const value = channels[channel];
         for (let bit = 7; bit >= 0; bit--) {
             bits += (value & (1 << bit)) ? '110' : '100';
         }
@@ -31,13 +36,28 @@ const colors = [
     ['Jaune', 48, 48, 0],
 ];
 
-async function setColor(red, green, blue) {
+async function setColor(red, green, blue, order) {
     await execFileAsync(process.env.PYTHON || 'python3', [
-        helper, encodeColor(red, green, blue).toString('hex')
+        helper, encodeColor(red, green, blue, order).toString('hex')
     ]);
 }
 
 async function main() {
+    const args = process.argv.slice(2);
+    const order = args.find(arg => arg.startsWith('--order='))?.slice(8).toUpperCase() || 'GRB';
+    if (!/^(RGB|RBG|GRB|GBR|BRG|BGR)$/.test(order) ||
+        args.some(arg => arg !== '--calibrate' && !arg.startsWith('--order='))) {
+        console.error('Usage : node led-test.js [--calibrate] [--order=GRB]');
+        process.exitCode = 1;
+        return;
+    }
+    const calibrating = args.includes('--calibrate');
+    const sequence = calibrating ? [
+        ['Octet 1', 64, 0, 0],
+        ['Octet 2', 0, 64, 0],
+        ['Octet 3', 0, 0, 64],
+    ] : colors;
+    if (calibrating) console.log('Note la couleur visible pour chaque octet.');
     const controller = new AbortController();
     const stop = () => controller.abort();
     process.once('SIGINT', stop);
@@ -46,11 +66,11 @@ async function main() {
     try {
         let index = 0;
         while (!controller.signal.aborted) {
-            const [name, red, green, blue] = colors[index++ % colors.length];
-            await setColor(red, green, blue);
+            const [name, red, green, blue] = sequence[index++ % sequence.length];
+            await setColor(red, green, blue, calibrating ? 'RGB' : order);
             written = true;
             console.log(name);
-            await delay(2000, undefined, { signal: controller.signal });
+            await delay(calibrating ? 4000 : 2000, undefined, { signal: controller.signal });
         }
     } catch (error) {
         if (error.name !== 'AbortError') {
