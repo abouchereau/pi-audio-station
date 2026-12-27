@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { StatusLed, selectStatus } from './status-led.js';
-import { encodeColor } from './led.js';
+import { StatusLed, selectStatus } from '../src/status-led.js';
+import { encodeColor } from '../src/led.js';
 
 const ready = { audioChecked: true, keyboardChecked: true,
     audioAvailable: true, keyboardReady: true };

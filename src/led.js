@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 
 const execFileAsync = promisify(execFile);
-const helper = fileURLToPath(new URL('./led-spi-write.py', import.meta.url));
+const helper = fileURLToPath(new URL('./helpers/led-spi-write.py', import.meta.url));
 
 export function encodeColor(red, green, blue, order = 'RGB') {
     if (!/^(RGB|RBG|GRB|GBR|BRG|BGR)$/.test(order)) {

@@ -4,7 +4,7 @@ set -u
 
 failures=0
 warnings=0
-audio_name=${AUDIO_DEVICE_NAME:-"USB PnP Audio Device"}
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 keyboard_name=${KEYBOARD_NAME:-""}
 python=${PYTHON:-python3}
 
@@ -93,27 +93,13 @@ else
     warn 'Vérification du pavé impossible sans Python et evdev.'
 fi
 
-printf '\n%s\n' '=== Capture audio USB ==='
-if has_command arecord; then
-    audio_found=0
-    if audio_list=$(LC_ALL=C arecord -l 2>&1); then
-        while IFS= read -r line; do
-            [[ $line == *"$audio_name"* ]] || continue
-            if [[ $line =~ card[[:space:]]+([0-9]+): ]]; then
-                card=${BASH_REMATCH[1]}
-                device_path=$(readlink -f "/sys/class/sound/card${card}/device" 2>/dev/null || true)
-                if [[ $device_path =~ /usb[0-9]+/ ]]; then
-                    ok "$line"
-                    audio_found=1
-                fi
-            fi
-        done <<< "$audio_list"
-    fi
-    if (( ! audio_found )); then
-        fail "Capture USB introuvable dans arecord -l : $audio_name"
+printf '\n%s\n' '=== Capture audio ALSA ==='
+if has_command arecord && has_command node; then
+    if ! node "$script_dir/../src/audio-devices.js"; then
+        fail 'Aucune entrée de capture sélectionnable.'
     fi
 else
-    warn 'Vérification audio impossible sans arecord.'
+    warn 'Vérification audio impossible sans arecord et Node.js.'
 fi
 
 printf '\nBilan : %s échec(s), %s information(s).\n' "$failures" "$warnings"

@@ -8,13 +8,14 @@ Type=simple
 User=pi
 WorkingDirectory=/home/pi/audio-recorder
 Environment=NODE_ENV=production
-Environment="AUDIO_DEVICE_NAME=USB PnP Audio Device"
+# Vide : première entrée de capture ALSA. Renseigner un nom pour imposer un modèle.
+Environment=AUDIO_DEVICE_NAME=
 Environment=CAPTURE_VOLUME=70
 Environment=RECORD_DIR=/home/pi/recordings
 # Laisser vide pour accepter tout clavier possédant les touches attendues.
 Environment=KEYBOARD_NAME=
 SupplementaryGroups=audio input spi
-ExecStart=/usr/bin/node /home/pi/audio-recorder/recorder.js
+ExecStart=/usr/bin/node /home/pi/audio-recorder/src/recorder.js
 Restart=always
 RestartSec=3
 KillSignal=SIGTERM

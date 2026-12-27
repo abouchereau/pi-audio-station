@@ -1,6 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { writeColor } from './led.js';
+import { writeColor } from '../src/led.js';
 
 const colors = [
     ['Rouge', 64, 0, 0],
@@ -20,7 +20,7 @@ async function main() {
     const order = args.find(arg => arg.startsWith('--order='))?.slice(8).toUpperCase() || 'RGB';
     if (!/^(RGB|RBG|GRB|GBR|BRG|BGR)$/.test(order) ||
         args.some(arg => arg !== '--calibrate' && !arg.startsWith('--order='))) {
-        console.error('Usage : node led-test.js [--calibrate] [--order=RGB]');
+        console.error('Usage : npm run test:led -- [--calibrate] [--order=RGB]');
         process.exitCode = 1;
         return;
     }

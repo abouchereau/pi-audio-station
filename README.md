@@ -8,12 +8,16 @@ Enregistreur audio autonome piloté par un pavé numérique USB. Le programme No
 |---|---|
 | `1` | Démarrer un enregistrement |
 | `0` | Arrêter l'enregistrement et finaliser le WAV |
+| `+` maintenu, puis `8` | Redémarrer le Raspberry Pi |
+| `+` maintenu, puis `9` | Éteindre le Raspberry Pi |
 
 - `1` ne fait rien si un enregistrement est déjà en cours.
 - `0` ne fait rien si aucun enregistrement n'est en cours.
 - Avec NumLock désactivé, les touches physiques correspondantes `End` et `Insert` sont également reconnues.
 - Les répétitions automatiques d'une touche maintenue sont ignorées.
-- Aucun raccourci de sortie n'est prévu sur le pavé numérique : le service se ferme avec `systemctl stop`.
+- Pour les commandes d’alimentation, maintenir `+` et appuyer sur `8` ou `9` sur le même pavé. Relâcher `+` avant une nouvelle commande. Une touche maintenue ne répète pas la commande.
+- Un enregistrement en cours est arrêté et le WAV est finalisé avant la demande d’alimentation. Attendre la fin de l’arrêt avant de débrancher le Pi.
+- Le service demande le redémarrage ou l’arrêt à `systemctl` sans invite interactive. Le compte du service doit être autorisé par le système à effectuer cette opération. En cas de refus, consulter `journalctl -u audio-recorder.service`. Le programme reste actif après un refus, et le voyant signale une erreur générale.
 
 ## Destination des fichiers
 
@@ -35,7 +39,7 @@ Paramètres par défaut :
 - WAV / PCM signé 16 bits little-endian (`S16_LE`)
 - Stéréo (2 canaux)
 - 48 000 Hz
-- Entrée ALSA `hw:CARD,DEVICE` correspondant à `USB PnP Audio Device`
+- Première entrée de capture listée par ALSA, via `plughw:CARD,DEVICE`.
 
 Ces paramètres sont modifiables dans l'environnement du service (voir « Configuration »).
 
@@ -46,7 +50,7 @@ Ces paramètres sont modifiables dans l'environnement du service (voir « Config
 - Raspberry Pi sous Raspberry Pi OS / Debian avec systemd.
 - Node.js (version 18 ou supérieure recommandée).
 - Python 3.
-- Un périphérique de capture USB nommé `USB PnP Audio Device`.
+- Un périphérique de capture reconnu par ALSA, par exemple un microphone USB.
 - Un pavé numérique USB.
 - Une clé USB montée automatiquement par le système, si l'on souhaite enregistrer dessus.
 
@@ -92,7 +96,8 @@ du service. Si le voyant est absent, l’enregistreur continue de fonctionner.
 
 Le service doit pouvoir ouvrir `/dev/spidev0.0`. Le fichier de service fourni
 utilise le groupe `spi` de Raspberry Pi OS. Pour tester le module seul, lancer
-`node led-test.js` depuis le dossier du projet.
+`npm run test:led` depuis le dossier du projet. Pour calibrer, lancer
+`npm run test:led -- --calibrate` lorsque le service est arrêté.
 
 ## 1. Installer les dépendances système
 
@@ -114,11 +119,11 @@ arecord --version
 Depuis le dossier de l’application, avec les deux périphériques branchés :
 
 ```bash
-./check-prerequisites.sh
+./scripts/check-prerequisites.sh
 ```
 
 Ou lancer `npm run check`. Le diagnostic vérifie les commandes requises, le module
-`evdev`, un pavé USB compatible et une entrée de capture USB visible par ALSA.
+`evdev`, un pavé USB compatible et une entrée de capture visible par ALSA.
 Il utilise les variables `AUDIO_DEVICE_NAME`, `KEYBOARD_NAME` et `PYTHON` comme
 l’application. Exécuter le diagnostic avec le compte qui lancera le service pour
 vérifier que le pavé est accessible à ce compte. Aucun son n’est enregistré.
@@ -129,26 +134,31 @@ Le réglage du volume de capture utilise aussi `amixer`, fourni par le paquet
 
 ## 2. Vérifier la carte son
 
-Brancher le périphérique USB audio puis lancer :
+Brancher le périphérique audio puis lancer :
 
 ```bash
 arecord -l
 ```
 
-La sortie doit contenir `USB PnP Audio Device`, par exemple :
+La sortie doit contenir au moins une entrée de capture, par exemple :
 
 ```text
 card 1: Device [USB PnP Audio Device], device 0: USB Audio [USB Audio]
 ```
 
-Le numéro de carte peut changer après un redémarrage : le programme le redétecte à chaque démarrage d'enregistrement.
+Le programme sélectionne la première entrée de `arecord -l` et refait la
+détection avant chaque enregistrement. L’ordre peut changer après un redémarrage
+ou un branchement. Si plusieurs entrées sont présentes, renseigner
+`AUDIO_DEVICE_NAME` pour imposer un nom. Une entrée absente ou occupée peut
+empêcher l’enregistrement. La détection ne vérifie pas le signal sonore.
+`plughw` permet à ALSA d’adapter le format, la fréquence et les canaux si nécessaire.
 
 ## 3. Installer l'application
 
-Copier le dossier `raspberry-audio-recorder` dans `/home/pi/` :
+Depuis le dossier parent du dépôt `pi-audio-station`, copier le projet dans `/home/pi/` :
 
 ```bash
-sudo cp -r raspberry-audio-recorder /home/pi/audio-recorder
+sudo cp -r pi-audio-station /home/pi/audio-recorder
 sudo chown -R pi:pi /home/pi/audio-recorder
 ```
 
@@ -200,7 +210,7 @@ Depuis le dossier de l'application :
 
 ```bash
 cd /home/pi/audio-recorder
-node recorder.js
+npm start
 ```
 
 Appuyer sur `1` pour démarrer et `0` pour arrêter.
@@ -214,7 +224,7 @@ Si le programme indique qu'il ne trouve pas le pavé numérique, vérifier les d
 Copier le fichier de service :
 
 ```bash
-sudo cp /home/pi/audio-recorder/audio-recorder.service /etc/systemd/system/
+sudo cp /home/pi/audio-recorder/systemd/audio-recorder.service /etc/systemd/system/
 ```
 
 Si l'utilisateur n'est pas `pi`, modifier le service avant de continuer :
@@ -223,7 +233,10 @@ Si l'utilisateur n'est pas `pi`, modifier le service avant de continuer :
 sudo nano /etc/systemd/system/audio-recorder.service
 ```
 
-Adapter au minimum `User=`, `WorkingDirectory=` et `ExecStart=`. Adapter aussi `RECORD_DIR` si nécessaire.
+Adapter au minimum `User=`, `WorkingDirectory=` et `ExecStart=`. Ce dernier doit
+pointer vers `src/recorder.js` et vers le chemin absolu de Node, notamment avec NVM.
+Adapter aussi `RECORD_DIR` si nécessaire. Sur une installation existante, mettre
+également à jour toute surcharge `ExecStart` créée avec `systemctl edit`.
 
 Activer et démarrer :
 
@@ -274,11 +287,11 @@ sudo systemctl enable audio-recorder.service
 
 ## Configuration
 
-Les paramètres sont définis dans `audio-recorder.service` :
+Les paramètres sont définis dans `systemd/audio-recorder.service` :
 
 | Variable | Valeur par défaut | Rôle |
 |---|---|---|
-| `AUDIO_DEVICE_NAME` | `USB PnP Audio Device` | Nom recherché dans `arecord -l` |
+| `AUDIO_DEVICE_NAME` | vide | Filtre facultatif sur le nom affiché par `arecord -l` |
 | `KEYBOARD_NAME` | vide | Filtre facultatif sur le nom du pavé numérique |
 | `RECORD_DIR` | `/home/pi/recordings` | Dossier de secours si aucune clé USB n'est disponible |
 | `SAMPLE_RATE` | `48000` | Fréquence d'échantillonnage |
@@ -303,11 +316,12 @@ sudo systemctl restart audio-recorder.service
 
 ## Dépannage
 
-### « USB PnP Audio Device introuvable »
+### Aucune entrée audio détectée
 
 - Vérifier le branchement USB.
 - Exécuter `arecord -l`.
-- Vérifier que `AUDIO_DEVICE_NAME` correspond bien au nom affiché.
+- Si `AUDIO_DEVICE_NAME` est renseigné, vérifier qu’il correspond au nom affiché.
+- Pour revenir à la sélection automatique, vider `AUDIO_DEVICE_NAME` dans le service et ses éventuelles surcharges systemd.
 
 ### Le pavé numérique ne répond pas
 
@@ -336,17 +350,29 @@ Remplacer `1,0` par les numéros de carte et de périphérique affichés par `ar
 
 ```text
 audio-recorder/
-├── recorder.js
-├── keyboard.py
-├── status-led.js
-├── led.js
-├── led-spi-write.py
-├── led-test.js
-├── check-prerequisites.sh
+├── src/
+│   ├── recorder.js
+│   ├── audio-devices.js
+│   ├── led.js
+│   ├── status-led.js
+│   └── helpers/
+│       ├── keyboard.py
+│       ├── power_chords.py
+│       └── led-spi-write.py
+├── scripts/
+│   ├── check-prerequisites.sh
+│   └── led-test.js
+├── tests/
+│   ├── audio-devices.test.js
+│   ├── status-led.test.js
+│   └── test_power_chords.py
+├── systemd/
+│   └── audio-recorder.service
 ├── package.json
-├── audio-recorder.service
 └── README.md
 ```
+
+Lancer les tests locaux avec `npm test`.
 
 ## Remarques
 

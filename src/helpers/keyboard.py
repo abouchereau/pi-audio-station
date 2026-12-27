@@ -7,6 +7,7 @@ import json
 import select
 import sys
 import time
+from power_chords import PowerChords
 
 try:
     from evdev import InputDevice, list_devices, ecodes
@@ -47,6 +48,7 @@ def find_keyboards():
 
 def main():
     devices = []
+    chords = {}
     last_scan = 0
     last_ready = None
 
@@ -63,6 +65,7 @@ def main():
             for device in find_keyboards():
                 if device.path not in known_paths:
                     devices.append(device)
+                    chords[device.path] = PowerChords()
                     known_paths.add(device.path)
                     emit("status", message=f"Pavé numérique détecté : {device.name} ({device.path})")
                 else:
@@ -87,6 +90,7 @@ def main():
                 except OSError:
                     pass
             devices.clear()
+            chords.clear()
             readable = []
 
         for device in readable:
@@ -94,11 +98,14 @@ def main():
                 for event in device.read():
                     if event.type != ecodes.EV_KEY:
                         continue
+                    key_name = ecodes.KEY.get(event.code, "")
+                    action = chords[device.path].feed(key_name, event.value)
+                    if action:
+                        emit("power", action=action)
                     # value=1 : appui ; value=0 : relâchement ; value=2 : répétition.
                     if event.value != 1:
                         continue
 
-                    key_name = ecodes.KEY.get(event.code, "")
                     if key_name in ALLOWED_KEYS:
                         emit("key", code=key_name)
             except (OSError, PermissionError):
@@ -107,6 +114,7 @@ def main():
                     devices.remove(device)
                 except ValueError:
                     pass
+                chords.pop(device.path, None)
                 try:
                     device.close()
                 except OSError:

@@ -5,8 +5,9 @@
   "description": "Enregistreur audio autonome pour Raspberry Pi",
   "type": "module",
   "scripts": {
-    "start": "node recorder.js",
-    "check": "bash check-prerequisites.sh",
-    "test": "node --test status-led.test.js"
+    "start": "node src/recorder.js",
+    "check": "bash scripts/check-prerequisites.sh",
+    "test": "node --test tests/*.test.js && python3 -B -m unittest discover -s tests -p 'test_*.py'",
+    "test:led": "node scripts/led-test.js"
   }
 }
