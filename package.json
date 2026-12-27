@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node recorder.js",
-    "check": "bash check-prerequisites.sh"
+    "check": "bash check-prerequisites.sh",
+    "test": "node --test status-led.test.js"
   }
 }

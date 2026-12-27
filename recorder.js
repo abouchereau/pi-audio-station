@@ -6,6 +6,7 @@ import path from "node:path";
 import { spawn, execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { StatusLed, selectStatus } from './status-led.js';
 
 const execFileAsync = promisify(execFile);
 const APP_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -18,6 +19,8 @@ const CONFIG = {
     channels: Number(process.env.CHANNELS || 2),
     captureVolume: process.env.CAPTURE_VOLUME ?? "70",
     python: process.env.PYTHON || "python3",
+    ledEnabled: process.env.LED_ENABLED !== '0',
+    ledOrder: (process.env.LED_ORDER || 'GRB').toUpperCase(),
 };
 
 class AudioRecorder {
@@ -29,14 +32,35 @@ class AudioRecorder {
         this.shuttingDown = false;
         this.keyboardProcess = null;
         this.keyboardRestartTimer = null;
+        this.keyboardReady = false;
+        this.keyboardChecked = false;
+        this.audioAvailable = false;
+        this.audioChecked = false;
+        this.recordingActive = false;
+        this.fault = null;
+        this.audioMonitor = null;
+        this.probingAudio = false;
+        this.led = new StatusLed({
+            enabled: CONFIG.ledEnabled, order: CONFIG.ledOrder, python: CONFIG.python,
+            log: (...args) => this.log(...args)
+        });
     }
 
     log(...args) {
         console.log(new Date().toLocaleString("fr-FR"), "-", ...args);
     }
 
-    async checkAudioCard() {
-        const { stdout } = await execFileAsync("arecord", ["-l"]);
+    updateStatus() {
+        this.led.setState(selectStatus({
+            shuttingDown: this.shuttingDown, recording: this.recordingActive,
+            starting: this.isStarting, audioChecked: this.audioChecked,
+            keyboardChecked: this.keyboardChecked, audioAvailable: this.audioAvailable,
+            keyboardReady: this.keyboardReady, fault: this.fault
+        }));
+    }
+
+    async findAudioCard() {
+        const { stdout } = await execFileAsync("arecord", ["-l"], { timeout: 3000 });
 
         for (const line of stdout.split(/\r?\n/)) {
             if (!line.includes(CONFIG.audioDeviceName)) continue;
@@ -45,18 +69,48 @@ class AudioRecorder {
             const device = line.match(/\bdevice\s+(\d+)\s*:/i);
 
             if (card && device) {
-                this.audioDevice = {
+                return {
                     card: card[1],
                     device: device[1]
                 };
-                return this.audioDevice;
             }
         }
 
-        this.audioDevice = null;
         throw new Error(
             `Périphérique audio introuvable : ${CONFIG.audioDeviceName}`
         );
+    }
+
+    async checkAudioCard() {
+        this.audioDevice = await this.findAudioCard();
+        return this.audioDevice;
+    }
+
+    async probeAudio() {
+        if (this.probingAudio || this.shuttingDown) return;
+        this.probingAudio = true;
+        const wasAvailable = this.audioAvailable;
+        const wasChecked = this.audioChecked;
+        try {
+            await this.findAudioCard();
+            this.audioAvailable = true;
+            if (wasChecked && !wasAvailable) this.log('Entrée audio de nouveau détectée.');
+            if (!wasAvailable && this.fault === 'audio') this.fault = null;
+        } catch (error) {
+            this.audioAvailable = false;
+            if (!wasChecked || wasAvailable) this.log('Entrée audio indisponible :', error.message);
+        } finally {
+            this.audioChecked = true;
+            this.probingAudio = false;
+            this.updateStatus();
+        }
+    }
+
+    startStatusMonitor() {
+        this.updateStatus();
+        void this.probeAudio();
+        this.audioMonitor = setInterval(() => void this.probeAudio(), 5000);
+        this.audioMonitor.unref();
     }
 
     async applyCaptureVolume() {
@@ -202,13 +256,17 @@ class AudioRecorder {
         }
 
         this.isStarting = true;
+        this.updateStatus();
+        let stage = 'audio';
 
         try {
             await this.checkAudioCard();
             await this.applyCaptureVolume();
 
+            stage = 'storage';
             const directory = await this.getRecordDirectory();
             const filepath = await this.createFilePath(directory);
+            if (this.shuttingDown) return;
 
             const device =
                 `hw:${this.audioDevice.card},${this.audioDevice.device}`;
@@ -217,6 +275,7 @@ class AudioRecorder {
             this.log("Entrée audio :", device);
             this.log("Fichier :", filepath);
 
+            stage = 'audio';
             const child = spawn("arecord", [
                 "-q",
                 "-f", "S16_LE",
@@ -237,6 +296,11 @@ class AudioRecorder {
 
             const closed = new Promise(resolve => {
                 child.once("close", (code, signal) => {
+                    this.recordingActive = false;
+                    if (!this.isStopping && !this.shuttingDown && !this.isStarting) {
+                        this.fault = 'audio';
+                    }
+                    this.updateStatus();
                     if (this.recordProcess === child) {
                         this.recordProcess = null;
                     }
@@ -291,8 +355,11 @@ class AudioRecorder {
             }
 
             this.log("ENREGISTREMENT EN COURS — touche 0 pour arrêter.");
+            this.recordingActive = true;
+            this.fault = null;
 
         } catch (error) {
+            this.fault = stage === 'audio' ? 'audio' : 'error';
             this.log("Impossible de démarrer :", error.message);
 
             if (this.recordProcess && this.recordProcess.exitCode !== null) {
@@ -301,6 +368,7 @@ class AudioRecorder {
 
         } finally {
             this.isStarting = false;
+            this.updateStatus();
         }
     }
 
@@ -405,6 +473,10 @@ class AudioRecorder {
                         );
                     } else if (event.type === "status") {
                         this.log(event.message);
+                    } else if (event.type === 'keyboard') {
+                        this.keyboardChecked = true;
+                        this.keyboardReady = event.ready === true;
+                        this.updateStatus();
                     }
 
                 } catch {
@@ -427,6 +499,9 @@ class AudioRecorder {
         });
 
         child.once("close", code => {
+            this.keyboardChecked = true;
+            this.keyboardReady = false;
+            this.updateStatus();
             if (this.keyboardProcess === child) {
                 this.keyboardProcess = null;
             }
@@ -449,6 +524,8 @@ class AudioRecorder {
         if (this.shuttingDown) return;
 
         this.shuttingDown = true;
+        this.updateStatus();
+        clearInterval(this.audioMonitor);
 
         this.log(`Arrêt du service (${signal}).`);
 
@@ -464,6 +541,7 @@ class AudioRecorder {
             this.keyboardProcess.kill("SIGTERM");
         }
 
+        await this.led.close();
         process.exit(0);
     }
 }
@@ -480,6 +558,7 @@ console.log(" Raspberry Pi - Enregistreur audio USB");
 console.log(" Touche 1 : démarrer | Touche 0 : arrêter");
 console.log("========================================");
 
+recorder.startStatusMonitor();
 recorder.startKeyboardListener();
 
 process.on("SIGTERM", () => recorder.shutdown("SIGTERM"));

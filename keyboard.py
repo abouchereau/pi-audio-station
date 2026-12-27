@@ -48,6 +48,7 @@ def find_keyboards():
 def main():
     devices = []
     last_scan = 0
+    last_ready = None
 
     emit("status", message="Recherche du pavé numérique (evdev)...")
 
@@ -66,6 +67,11 @@ def main():
                     emit("status", message=f"Pavé numérique détecté : {device.name} ({device.path})")
                 else:
                     device.close()
+
+        ready = bool(devices)
+        if ready != last_ready:
+            emit("keyboard", ready=ready)
+            last_ready = ready
 
         if not devices:
             time.sleep(1)

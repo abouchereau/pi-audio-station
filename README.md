@@ -50,6 +50,50 @@ Ces paramètres sont modifiables dans l'environnement du service (voir « Config
 - Un pavé numérique USB.
 - Une clé USB montée automatiquement par le système, si l'on souhaite enregistrer dessus.
 
+### Voyant RGBLED01 sur Raspberry Pi 4
+
+Pour utiliser le module Joy-IT RGBLED01 via SPI, activer SPI dans `sudo raspi-config`
+via **Interface Options → SPI**, puis vérifier la configuration dans
+`/boot/firmware/config.txt` (ou `/boot/config.txt` sur les anciennes versions).
+Ajouter ou adapter les lignes suivantes dans la section `[all]`, sans créer de
+définitions contradictoires.
+
+```ini
+[all]
+core_freq=500
+core_freq_min=500
+```
+
+Redémarrer avec `sudo reboot`. Sur le Pi 4 testé, fixer cette fréquence a supprimé
+les couleurs intermittentes incorrectes du voyant. La fréquence minimale fixe
+peut augmenter légèrement la consommation et la température au repos. Elle peut
+également affecter les périphériques dont l'horloge dépend du cœur, notamment
+SPI, I²C et le mini-UART. Vérifier les autres périphériques concernés après le
+redémarrage. Ces valeurs ne fixent pas la fréquence des cœurs ARM.
+
+Voir la [documentation Raspberry Pi sur les fréquences](https://www.raspberrypi.com/documentation/computers/config_txt.html)
+et les [recommandations SPI de rpi_ws281x](https://github.com/jgarff/rpi_ws281x#spi).
+
+Le service pilote le voyant automatiquement selon ces états.
+
+| Voyant | État |
+|---|---|
+| Bleu clignotant | Initialisation ou démarrage de l’enregistrement |
+| Vert fixe | Pavé détecté et entrée audio présente dans ALSA |
+| Rouge clignotant | Enregistrement en cours |
+| Orange fixe | Erreur générale ou pavé indisponible |
+| Violet clignotant | Entrée audio indisponible ou erreur d’enregistrement audio |
+| Éteint | Arrêt du service |
+
+La présence de l’entrée audio est vérifiée toutes les cinq secondes. Le vert
+indique sa détection, sans ouvrir de flux audio. Le rouge reste prioritaire
+pendant un enregistrement. Les détails des erreurs figurent dans les journaux
+du service. Si le voyant est absent, l’enregistreur continue de fonctionner.
+
+Le service doit pouvoir ouvrir `/dev/spidev0.0`. Le fichier de service fourni
+utilise le groupe `spi` de Raspberry Pi OS. Pour tester le module seul, lancer
+`node led-test.js` depuis le dossier du projet.
+
 ## 1. Installer les dépendances système
 
 ```bash
@@ -241,6 +285,8 @@ Les paramètres sont définis dans `audio-recorder.service` :
 | `CHANNELS` | `2` | Nombre de canaux |
 | `CAPTURE_VOLUME` | `70` | Volume de capture ALSA, de `0` à `100` en pourcentage |
 | `PYTHON` | `python3` | Exécutable Python |
+| `LED_ENABLED` | `1` | Mettre `0` pour désactiver le voyant |
+| `LED_ORDER` | `GRB` | Ordre des canaux du module, à adapter après calibration si nécessaire |
 
 Le volume est appliqué avant chaque enregistrement sur la carte détectée.
 Une valeur vide désactive le réglage automatique. Si `amixer` est absent ou si
@@ -292,6 +338,10 @@ Remplacer `1,0` par les numéros de carte et de périphérique affichés par `ar
 audio-recorder/
 ├── recorder.js
 ├── keyboard.py
+├── status-led.js
+├── led.js
+├── led-spi-write.py
+├── led-test.js
 ├── check-prerequisites.sh
 ├── package.json
 ├── audio-recorder.service

@@ -13,7 +13,7 @@ Environment=CAPTURE_VOLUME=70
 Environment=RECORD_DIR=/home/pi/recordings
 # Laisser vide pour accepter tout clavier possédant les touches attendues.
 Environment=KEYBOARD_NAME=
-SupplementaryGroups=audio input
+SupplementaryGroups=audio input spi
 ExecStart=/usr/bin/node /home/pi/audio-recorder/recorder.js
 Restart=always
 RestartSec=3
