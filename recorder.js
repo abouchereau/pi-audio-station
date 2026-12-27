@@ -20,7 +20,7 @@ const CONFIG = {
     captureVolume: process.env.CAPTURE_VOLUME ?? "70",
     python: process.env.PYTHON || "python3",
     ledEnabled: process.env.LED_ENABLED !== '0',
-    ledOrder: (process.env.LED_ORDER || 'GRB').toUpperCase(),
+    ledOrder: (process.env.LED_ORDER || 'RGB').toUpperCase(),
 };
 
 class AudioRecorder {

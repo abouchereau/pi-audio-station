@@ -286,7 +286,7 @@ Les paramètres sont définis dans `audio-recorder.service` :
 | `CAPTURE_VOLUME` | `70` | Volume de capture ALSA, de `0` à `100` en pourcentage |
 | `PYTHON` | `python3` | Exécutable Python |
 | `LED_ENABLED` | `1` | Mettre `0` pour désactiver le voyant |
-| `LED_ORDER` | `GRB` | Ordre des canaux du module, à adapter après calibration si nécessaire |
+| `LED_ORDER` | `RGB` | Ordre des canaux du module, à adapter après calibration si nécessaire |
 
 Le volume est appliqué avant chaque enregistrement sur la carte détectée.
 Une valeur vide désactive le réglage automatique. Si `amixer` est absent ou si

@@ -17,10 +17,10 @@ async function setColor(red, green, blue, order) {
 
 async function main() {
     const args = process.argv.slice(2);
-    const order = args.find(arg => arg.startsWith('--order='))?.slice(8).toUpperCase() || 'GRB';
+    const order = args.find(arg => arg.startsWith('--order='))?.slice(8).toUpperCase() || 'RGB';
     if (!/^(RGB|RBG|GRB|GBR|BRG|BGR)$/.test(order) ||
         args.some(arg => arg !== '--calibrate' && !arg.startsWith('--order='))) {
-        console.error('Usage : node led-test.js [--calibrate] [--order=GRB]');
+        console.error('Usage : node led-test.js [--calibrate] [--order=RGB]');
         process.exitCode = 1;
         return;
     }

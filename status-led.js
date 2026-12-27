@@ -22,7 +22,7 @@ export function selectStatus({ shuttingDown, recording, starting, audioChecked,
 }
 
 export class StatusLed {
-    constructor({ enabled = true, order = 'GRB', python = 'python3', log = console.log,
+    constructor({ enabled = true, order = 'RGB', python = 'python3', log = console.log,
         write = color => writeColor(color, order, python) } = {}) {
         this.enabled = enabled;
         this.write = write;

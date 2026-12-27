@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 const execFileAsync = promisify(execFile);
 const helper = fileURLToPath(new URL('./led-spi-write.py', import.meta.url));
 
-export function encodeColor(red, green, blue, order = 'GRB') {
+export function encodeColor(red, green, blue, order = 'RGB') {
     if (!/^(RGB|RBG|GRB|GBR|BRG|BGR)$/.test(order)) {
         throw new Error('Ordre invalide : utiliser une permutation de RGB.');
     }
@@ -23,7 +23,7 @@ export function encodeColor(red, green, blue, order = 'GRB') {
     return Buffer.concat([Buffer.alloc(120), Buffer.from(bytes), Buffer.alloc(120)]);
 }
 
-export async function writeColor(color, order = 'GRB', python = 'python3') {
+export async function writeColor(color, order = 'RGB', python = 'python3') {
     await execFileAsync(python, [helper, encodeColor(...color, order).toString('hex')], {
         timeout: 2000
     });

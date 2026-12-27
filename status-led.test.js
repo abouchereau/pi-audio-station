@@ -42,6 +42,7 @@ test('une panne SPI ne rejette pas les changements d’état', async () => {
 });
 
 test('l’encodage conserve les canaux et le signal de reset', () => {
+    assert.deepEqual(encodeColor(1, 2, 3), encodeColor(1, 2, 3, 'RGB'));
     assert.deepEqual(encodeColor(1, 2, 3, 'RGB'), encodeColor(2, 1, 3, 'GRB'));
     const frame = encodeColor(0, 0, 0);
     assert.equal(frame.length, 249);
